@@ -1,7 +1,7 @@
 ---
 layout: default
-title: "Your Project Title Here"
-description: "A concise one-sentence summary of what your Colab notebook does."
+title: "Extract Advert"
+description: "Extracting Advertisement Details from full episode video using Hugging face Qwen"
 ---
 
 # Project Overview
