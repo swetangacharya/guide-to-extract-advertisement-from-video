@@ -20,3 +20,11 @@ Provide a brief introduction explaining the problem your code solves, the datase
 * [3. Core Model / Pipeline Execution](#3-core-model--pipeline-execution)
 * [4. Results & Visualizations](#4-results--visualizations)
 * [5. Key Takeaways](#5-key-takeaways)
+
+
+## 1. Environment Setup:-
+  you need toinstall
+  -> transformers>=4.49.0
+  -> qwen-vl-utils accelerate
+  -> bitsandbytes>=0.46.1
+  -> scenedetect[opencv]
