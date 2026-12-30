@@ -56,4 +56,4 @@ for 'start_frame': 1217, 'end_frame': 2216 below line will give you
 [1316, 1566, 1866, 2116]
 ```
 -  pass these 4 frames to Qwen with prompt. it classifies the images with brand, product, summary, etc., between start and end frame. if Qwen is not able to detect the brand and/or product, we'll try to detect from the summary.
--  we will drop element from json if category is not Advertisement and merge elements if there are consecutive advertisement of similar brand or product.
+-  we will drop element from json if category is not Advertisement and merge elements if there are consecutive advertisement of similar brand or product and/or their duration is less than 5 seconds.  Drop all 
