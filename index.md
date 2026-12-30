@@ -24,8 +24,17 @@ Provide a brief introduction explaining the problem your code solves, the datase
 
 ## 1. Environment Setup
   you need to install
-  -> transformers>=4.49.0: HuggingFace(HF) transformer library for loading various models
-  -> qwen-vl-utils:  Qwen's Python helper library for image and video preprocessing with vision-language models. we're going to use Qwen2VLForConditionalGeneration and AutoProcessor for multimodal data.
-  -> accelerate: To run or fine-tune Qwen models (including Qwen-v1 / Qwen-VL and newer vision-language versions) using Hugging Face accelerate and qwen-vl-utils, you combine accelerate for multi-GPU device mapping or distributed training with qwen-vl-utils for preprocessing image and video inputs. 
-  -> bitsandbytes>=0.46.1
-  -> scenedetect[opencv]
+  -> **transformers>=4.49.0**: HuggingFace(HF) transformer library for loading various models.  
+  
+  -> **qwen-vl-utils**:  Qwen's Python helper library for image and video preprocessing with vision-language models. we're going to use Qwen2VLForConditionalGeneration and AutoProcessor for multimodal data.  
+  
+  -> **accelerate**: To run or fine-tune Qwen models (including Qwen-v1 / Qwen-VL and newer vision-language versions) using Hugging Face accelerate and qwen-vl-utils, you combine accelerate for multi-GPU device mapping or distributed training with qwen-vl-utils for preprocessing image and video inputs.   
+  
+  -> **bitsandbytes>=0.46.1**  
+  
+  -> **scenedetect[opencv]** PySceneDetect identifies scene boundaries (fast cuts, fades, or other transitions) in a video and can:
+    * Detect scene changes using multiple algorithms (Adaptive, Content, Threshold, Histogram, Perceptual Hash)
+    * Split videos automatically at detected cuts using ffmpeg or mkvmerge  
+    * Export scene lists, still frames, HTML reports, EDL, XML, and other formats  
+    * Analyze video datasets (e.g., average shot length) 
+  
