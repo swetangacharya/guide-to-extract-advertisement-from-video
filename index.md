@@ -36,4 +36,23 @@ Provide a brief introduction explaining the problem your code solves, the datase
     * Export scene lists, still frames, HTML reports, EDL, XML, and other formats  
     * Analyze video datasets (e.g., average shot length) 
 
-  
+
+  **Impementation Logic**
+  - sometimes the response from LLM are not consistent. for ex. sometimes it returns number in string. To make the response compatible with our retuirement we use pydantic schema and instruct LLM Model to strictly follow the schema in response.
+- As we are extracting info only about Advertisement from the entire episode video. we tell LLM the list of channel names to exclude wihen it prepares json object.
+
+- now we will extract the pts from the I frames using ffprobe command of ffmpeg
+- now we use another ffmpeg command that 1.Finds audio silence dips via FFmpeg. 2. Inside each silence dip, finds the EXACT frame where an instant visual cut occurs. 3. Splits the video into exact frame-accurate segments.
+
+- once the segments are ready, the get the 4 frames or these four percentages (0.10, 0.35, 0.65, 0.90) are chosen deliberately to capture the full narrative arc of a TV segment in just 4 images without hitting transition artifacts:
+- now using these selected 4 frames from each segment boundary
+   - for ex. {'seg_id': 3, 'start_frame': 1217, 'end_frame': 2216, 'start_pts_90khz': 4381200, 'start_pts_time': 48.68, 'end_pts_90khz': 7977600, 'end_pts_time': 88.64, 'duration': 40.0}
+
+for 'start_frame': 1217, 'end_frame': 2216 below line will give you 
+```python
+>>> sf,ef=1217,2216
+>>> sample_indices = [sf + int((ef - sf) * r) for r in [0.10, 0.35, 0.65, 0.90]]
+>>> sample_indices
+[1316, 1566, 1866, 2116]
+```
+-  pass these 4 frames to Qwen with prompt.
