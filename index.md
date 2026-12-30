@@ -55,4 +55,4 @@ for 'start_frame': 1217, 'end_frame': 2216 below line will give you
 >>> sample_indices
 [1316, 1566, 1866, 2116]
 ```
--  pass these 4 frames to Qwen with prompt.
+-  pass these 4 frames to Qwen with prompt. it classifies the images with brand, product, summary, etc., between start and end frame. if Qwen is not able to detect the brand and/or product, we'll try to detect from the summary.
