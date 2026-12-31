@@ -223,7 +223,7 @@ def get_frame_pts_map(video_path):
 
 **cut frames are** = [0, 185, 717, 1217, 2217, 2967, 3467, 4217, 4365, 4462, 4578, 4804, 4967, 5042, 5592, 5717, 5842, 6549, 6729]
 
-**segments are ** 
+**segments are**   
 [{'seg_id': 0, 'start_frame': 0, 'end_frame': 184, 'start_pts_90khz': 0, 'start_pts_time': 0.0, 'end_pts_90khz': 662400, 'end_pts_time': 7.36, 'duration': 7.4},   
 
 {'seg_id': 1, 'start_frame': 185, 'end_frame': 716, 'start_pts_90khz': 666000, 'start_pts_time': 7.4, 'end_pts_90khz': 2577600, 'end_pts_time': 28.64, 'duration': 21.2},  
