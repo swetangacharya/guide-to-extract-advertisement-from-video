@@ -56,4 +56,45 @@ for 'start_frame': 1217, 'end_frame': 2216 below line will give you
 [1316, 1566, 1866, 2116]
 ```
 -  pass these 4 frames to Qwen with prompt. it classifies the images with brand, product, summary, etc., between start and end frame. if Qwen is not able to detect the brand and/or product, we'll try to detect from the summary.
--  we will drop element from json if category is not Advertisement and merge elements if there are consecutive advertisement of similar brand or product and/or their duration is less than 5 seconds.  Drop all 
+-  we will drop element from json if category is not Advertisement and merge elements if there are consecutive advertisement of similar brand or product and/or their duration is less than 5 seconds.  Drop all that are not belongs to advertisement category.
+```python
+!pip install -U "transformers>=4.49.0"
+!pip install -q qwen-vl-utils accelerate
+!pip install -U bitsandbytes>=0.46.1
+!pip install -q "scenedetect[opencv]"
+```
+
+```python
+#-------- Cell 2--------------
+import gc
+import torch
+from transformers import AutoProcessor, BitsAndBytesConfig, Qwen2_5_VLForConditionalGeneration
+
+# Clear any cached memory first
+gc.collect()
+torch.cuda.empty_cache()
+
+model_id = "Qwen/Qwen2.5-VL-7B-Instruct"
+
+bnb_config = BitsAndBytesConfig(
+    load_in_4bit=True,
+    bnb_4bit_use_double_quant=True,
+    bnb_4bit_quant_type="nf4",
+    bnb_4bit_compute_dtype=torch.float16,
+)
+
+# Force entire 4-bit model (~5.8 GB) strictly onto GPU 0
+model = Qwen2_5_VLForConditionalGeneration.from_pretrained(
+    model_id,
+    quantization_config=bnb_config,
+    device_map={"": 0},
+    torch_dtype=torch.float16,
+    low_cpu_mem_usage=True,
+)
+
+processor = AutoProcessor.from_pretrained(model_id)
+print(f"Model loaded! VRAM used: {torch.cuda.memory_allocated() / 1024**3:.2f} GB")
+
+
+```
+
