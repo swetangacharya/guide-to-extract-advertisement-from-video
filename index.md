@@ -217,6 +217,23 @@ def get_frame_pts_map(video_path):
 ```
 
 ### 2. This function finds the silences in the video file. ffmepg will detect the silence with given noise_db level and min_silence duration.
+
+### 3. Finding exact audio-silence + instant-cut boundaries... below are the output of them at various stages.
+**silences are** =  [(7.38558, 7.53221), (9.15071, 9.32221), (9.885, 10.0408), (10.1725, 10.3705), (10.4148, 10.5674), (12.5035, 12.7276), (28.6046, 28.7334), (48.6901, 49.192), (88.0888, 89.1884), ...]
+
+**cut frames are** = [0, 185, 717, 1217, 2217, 2967, 3467, 4217, 4365, 4462, 4578, 4804, 4967, 5042, 5592, 5717, 5842, 6549, 6729]
+
+**segments are ** 
+[{'seg_id': 0, 'start_frame': 0, 'end_frame': 184, 'start_pts_90khz': 0, 'start_pts_time': 0.0, 'end_pts_90khz': 662400, 'end_pts_time': 7.36, 'duration': 7.4},   
+
+{'seg_id': 1, 'start_frame': 185, 'end_frame': 716, 'start_pts_90khz': 666000, 'start_pts_time': 7.4, 'end_pts_90khz': 2577600, 'end_pts_time': 28.64, 'duration': 21.2},  
+ 
+{'seg_id': 2, 'start_frame': 717, 'end_frame': 1216, 'start_pts_90khz': 2581200, 'start_pts_time': 28.68, 'end_pts_90khz': 4377600, 'end_pts_time': 48.64, 'duration': 20.0},  
+
+{'seg_id': 3, 'start_frame': 1217, 'end_frame': 2216, 'start_pts_90khz': 4381200, 'start_pts_time': 48.68, 'end_pts_90khz': 7977600, 'end_pts_time': 88.64, 'duration': 40.0},
+
+
+
 ```python
 def find_silence_cut_boundaries(
     video_path, pts_map, noise_db="-45dB", min_silence=0.12, min_seg_sec=2.0
@@ -238,9 +255,7 @@ def find_silence_cut_boundaries(
       "-",
   ]
   output = subprocess.run(cmd, capture_output=True, text=True).stderr
-  starts = [
-      float(m) for m in re.findall(r"silence_start:\s*([0-9.]+)", output)
-  ]
+  starts = [float(m) for m in re.findall(r"silence_start:\s*([0-9.]+)", output)]
   ends = [float(m) for m in re.findall(r"silence_end:\s*([0-9.]+)", output)]
 
   silences = []
@@ -287,4 +302,88 @@ def find_silence_cut_boundaries(
   cap.release()
 ```
 
+
+```python
+# ==========================================
+# 2. QWEN CLASSIFICATION WITH PYDANTIC PROMPT
+# ==========================================
+def classify_segments_with_pydantic(video_path, segments):
+  cap = cv2.VideoCapture(video_path)
+  results = []
+
+  for seg in segments:
+    sf, ef = seg["start_frame"], seg["end_frame"]
+    sample_indices = [sf + int((ef - sf) * r) for r in [0.10, 0.35, 0.65, 0.90]]
+
+
+    imgs = []
+    for f_idx in sample_indices:
+      cap.set(cv2.CAP_PROP_POS_FRAMES, f_idx)
+      ret, frame = cap.read()
+      if ret:
+        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        imgs.append(Image.fromarray(rgb).resize((448, 252)))
+
+    prompt = (
+        f"These 4 frames are from a single continuous {seg['duration']}s"
+        " segment in a TV broadcast.\nClassify this segment into one of three"
+        " types:\n1. 'episode': Part of the main TV show/cartoon. NOTE: A"
+        " persistent TV channel logo/watermark in the corner (like Nickelodeon,"
+        " ITV, Disney) does NOT make it an advertisement.\n2. 'channel_promo':"
+        " A TV channel ident, bumper ('We'll be right back' / 'Up next'), or"
+        " trailer for a show on the same TV network (like Nickelodeon).\n3."
+        " 'advertisement': A paid third-party commercial for a consumer"
+        " product, toy, food, retailer, or service (look at frames 3 and 4 for"
+        " product packaging, prices, or commercial URLs).\n\nCRITICAL: Never"
+        " list the TV broadcaster/channel name (e.g., Nickelodeon) as a"
+        " commercial 'brand'.\n\nOutput ONLY a valid JSON object matching this"
+        f" schema:\n{QWEN_SCHEMA_STR}"
+    )
+
+    content = [{"type": "image", "image": img} for img in imgs]
+    content.append({"type": "text", "text": prompt})
+
+    messages = [{"role": "user", "content": content}]
+    text = processor.apply_chat_template(
+        messages, tokenize=False, add_generation_prompt=True
+    )
+    inputs = processor(
+        text=[text], images=imgs, padding=True, return_tensors="pt"
+    ).to("cuda")
+
+    with torch.no_grad():
+      generated_ids = model.generate(**inputs, max_new_tokens=256, do_sample=False)
+
+    out_text = processor.batch_decode([generated_ids[0][len(inputs.input_ids[0]) :]], skip_special_tokens=True)[0]
+
+    del inputs, generated_ids
+    torch.cuda.empty_cache()
+
+    match = re.search(r"\{.*\}", out_text, re.DOTALL)
+    try:
+      if not match:
+        raise ValueError("No JSON object found")
+      validated = QwenSegmentClassification.model_validate_json(match.group())
+    except (ValidationError, ValueError) as e:
+      print(f"Schema fallback on Seg {seg['seg_id']}: {e}")
+      validated = QwenSegmentClassification(type="episode")
+
+    # Safety override: if model still flagged a TV channel as an ad, downgrade it to channel_promo
+    if validated.type == "advertisement" and is_broadcast_channel(
+        validated.brand
+    ):
+      validated.type = "channel_promo"
+
+    seg_result = {**seg, **validated.model_dump()}
+    results.append(seg_result)
+    print(
+        f"Seg {seg['seg_id']} ({seg['start_pts_time']:.2f}s ->"
+        f" {seg['end_pts_time']:.2f}s): {validated.type.upper()} -"
+        f" {validated.brand}"
+    )
+
+  cap.release()
+  return results
+
+```
 
