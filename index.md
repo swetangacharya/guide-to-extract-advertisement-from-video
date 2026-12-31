@@ -64,6 +64,7 @@ for 'start_frame': 1217, 'end_frame': 2216 below line will give you
 !pip install -q "scenedetect[opencv]"
 ```
 ## 2. Data Loading & Preprocessing
+
 ```python
 #-------- Cell 2--------------
 import gc
@@ -91,7 +92,6 @@ model = Qwen2_5_VLForConditionalGeneration.from_pretrained(
     torch_dtype=torch.float16,
     low_cpu_mem_usage=True,
 )
-
 processor = AutoProcessor.from_pretrained(model_id)
 print(f"Model loaded! VRAM used: {torch.cuda.memory_allocated() / 1024**3:.2f} GB")
 ```
@@ -474,7 +474,7 @@ def is_standard_ad_duration(dur_sec: float, tolerance: float = 0.08) -> bool:
   remainder = dur_sec % 5.0
   return remainder <= tolerance or abs(5.0 - remainder) <= tolerance
 ```
-
+## 4. Results & Visualizations
 ```python
 # ==========================================
 # 3. VALIDATE & EXPORT FINAL ADS
