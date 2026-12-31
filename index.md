@@ -307,6 +307,19 @@ def find_silence_cut_boundaries(
 # ==========================================
 # 2. QWEN CLASSIFICATION WITH PYDANTIC PROMPT
 # ==========================================
+### 3. Classifying each complete segment with Qwen2.5-VL with pydantic schema...
+#Seg 0 (0.00s -> 7.36s): EPISODE - None  
+#Seg 1 (7.40s -> 28.64s): ADVERTISEMENT - Nicktoons  
+#Seg 2 (28.68s -> 48.64s): ADVERTISEMENT - Nicktoons  
+#Seg 3 (48.68s -> 88.64s): ADVERTISEMENT - Sky  
+#Seg 4 (88.68s -> 118.64s): ADVERTISEMENT - vertbaudet.co.uk 
+
+#results are =  [{'seg_id': 0, 'start_frame': 0, 'end_frame': 184, 'start_pts_90khz': 0, 'start_pts_time': 0.0, 'end_pts_90khz': 662400, 'end_pts_time': 7.36, 'duration': 7.4, 'type': 'episode', 'brand': None, 'product': None, 'summary': None},  
+ {'seg_id': 1, 'start_frame': 185, 'end_frame': 716, 'start_pts_90khz': 666000, 'start_pts_time': 7.4, 'end_pts_90khz': 2577600, 'end_pts_time': 28.64, 'duration': 21.2, 'type': 'advertisement', 'brand': 'Nicktoons', 'product': 'Power Rangers Super Samurai', 'summary': 'Advertisement promoting Power Rangers Super Samurai airing on Nicktoons.'},  
+ {'seg_id': 2, 'start_frame': 717, 'end_frame': 1216, 'start_pts_90khz': 2581200, 'start_pts_time': 28.68, 'end_pts_90khz': 4377600, 'end_pts_time': 48.64, 'duration': 20.0, 'type': 'advertisement', 'brand': 'Nicktoons', 'product': 'New episodes', 'summary': 'Promoting new content airing on Tuesday.'},  
+ {'seg_id': 3, 'start_frame': 1217, 'end_frame': 2216, 'start_pts_90khz': 4381200, 'start_pts_time': 48.68, 'end_pts_90khz': 7977600, 'end_pts_time': 88.64, 'duration': 40.0, 'type': 'advertisement', 'brand': 'Sky', 'product': 'Broadband Unlimited', 'summary': "Advertisement promoting Sky's broadband unlimited offer with free service for six months."}
+# ==========================================
+
 def classify_segments_with_pydantic(video_path, segments):
   cap = cv2.VideoCapture(video_path)
   results = []
@@ -466,6 +479,34 @@ def is_standard_ad_duration(dur_sec: float, tolerance: float = 0.08) -> bool:
 # ==========================================
 # 3. VALIDATE & EXPORT FINAL ADS
 # ==========================================
+# ---------This is how it looks in the final json-----------
+# {
+    "brand": "vertbaudet.co.uk",
+    "product": "Childrenswear",
+    "summary": "Advertisement showcasing childrenswear products with prices displayed.",
+    "duration_sec": 30.0,
+    "start_frame": 2217,
+    "start_pts_90khz": 7981200,
+    "start_pts_time": 88.68,
+    "end_frame": 2966,
+    "end_pts_90khz": 10677600,
+    "end_pts_time": 118.64
+  },
+  {
+    "brand": "Bosch",
+    "product": "Bosch Aquastar Dishwasher",
+    "summary": "An advertisement showcasing the efficiency and cost savings of using a Bosch Aquastar Dishwasher.",
+    "duration_sec": 20.0,
+    "start_frame": 2967,
+    "start_pts_90khz": 10681200,
+    "start_pts_time": 118.68,
+    "end_frame": 3466,
+    "end_pts_90khz": 12477600,
+    "end_pts_time": 138.64
+  },
+ #=======================================
+
+
 
 def build_final_ads_pydantic(classified_segments, min_ad_duration=5.0, fps=25.0) -> list[ExtractedAdvertisement]:
   """Merges adjacent ad segments when:
