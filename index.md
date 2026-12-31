@@ -70,7 +70,7 @@ import gc
 import torch
 from transformers import AutoProcessor, BitsAndBytesConfig, Qwen2_5_VLForConditionalGeneration
 
-# Clear any cached memory first
+#--Clear any cached memory first--
 gc.collect()
 torch.cuda.empty_cache()
 
@@ -83,7 +83,7 @@ bnb_config = BitsAndBytesConfig(
     bnb_4bit_compute_dtype=torch.float16,
 )
 
-# Force entire 4-bit model (~5.8 GB) strictly onto GPU 0
+#--Force entire 4-bit model (~5.8 GB) strictly onto GPU 0--
 model = Qwen2_5_VLForConditionalGeneration.from_pretrained(
     model_id,
     quantization_config=bnb_config,
