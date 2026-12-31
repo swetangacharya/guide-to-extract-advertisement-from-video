@@ -94,7 +94,197 @@ model = Qwen2_5_VLForConditionalGeneration.from_pretrained(
 
 processor = AutoProcessor.from_pretrained(model_id)
 print(f"Model loaded! VRAM used: {torch.cuda.memory_allocated() / 1024**3:.2f} GB")
-
-
 ```
+
+```python
+#--- PYDANTIC schema cell 3---------
+import json
+import re
+from typing import Literal, Optional
+import cv2
+from PIL import Image
+from pydantic import BaseModel, Field, ValidationError
+import torch
+
+# ==========================================
+# 1. UPDATED PYDANTIC SCHEMA (3 CATEGORIES)
+# ==========================================
+class QwenSegmentClassification(BaseModel):
+  """Schema enforced on Qwen2.5-VL's JSON output."""
+
+  type: Literal["episode", "channel_promo", "advertisement"] = Field(
+      description=(
+          "'episode' if main TV show content (even with a corner channel"
+          " logo); 'channel_promo' if a TV network bumper, ident, or promo for"
+          " another show on the same channel (e.g. Nickelodeon); 'advertisement'"
+          " ONLY if a paid third-party commercial product or service."
+      )
+  )
+  brand: Optional[str] = Field(
+      default=None,
+      description=(
+          "The third-party commercial brand advertised (MUST be null if"
+          " 'episode' or 'channel_promo', and NEVER the TV channel name like"
+          " Nickelodeon)."
+      ),
+  )
+  product: Optional[str] = Field(
+      default=None,
+      description=(
+          "The specific commercial product or service advertised (null if not"
+          " 'advertisement')."
+      ),
+  )
+  summary: Optional[str] = Field(
+      default=None,
+      description=(
+          "A concise 1-sentence summary of the segment (null if 'episode')."
+      ),
+  )
+#QWEN_SCHEMA_STR = json.dumps(QwenSegmentClassification.model_json_schema(), indent=2)
+
+
+# Common TV channels/networks to exclude if ever mislabeled as a commercial brand
+CHANNEL_NETWORK_BLOCKLIST = {"nickelodeon","nick","nick jr","nicktoons","cartoon network","disney channel",
+    "disney junior", "cbbc", "cbeebies", "itv", "itv1", "itv2", "itv3", "itv4", "channel 4", "e4", "more4", 
+    "channel 5", "milkshake","sky", "sky one", "sky kids","bbc","bbc one","bbc two",
+}
+
+def is_broadcast_channel(brand: str) -> bool:
+  if not brand:
+    return False
+  norm = re.sub(r"[^a-z0-9\s]", "", brand.lower()).strip()
+  return norm in CHANNEL_NETWORK_BLOCKLIST
+
+
+class ExtractedAdvertisement(BaseModel):
+  """Final validated schema for the exported JSON file."""
+
+  brand: str
+  product: str
+  summary: str
+  duration_sec: float
+  start_frame: int
+  start_pts_90khz: int
+  start_pts_time: float
+  end_frame: int
+  end_pts_90khz: int
+  end_pts_time: float
+
+
+# Generate JSON schema string to inject into the prompt
+QWEN_SCHEMA_STR = json.dumps(QwenSegmentClassification.model_json_schema(), indent=2)
+```
+
+```python
+#--- new cell 3 to remove overlap of pts merge cell if it is less than 5 seconds--------
+# with pydantic
+
+import gc
+import json
+import re
+import subprocess
+import cv2
+import numpy as np
+from PIL import Image
+import torch
+from typing import Literal, Optional
+from pydantic import BaseModel, Field, ValidationError
+
+VIDEO_PATH = VIDEO_PATH1  # <-- Set your MP4 filename
+
+### 1. This function extract the PTS information of the 'I' frame from the stream. this is what output looks like.
+```python
+>>> output[0:4]
+[{'frame_idx': 0, 'pts_time': 0.0, 'pts_90khz': 0, 'is_keyframe': True}, {'frame_idx': 1, 'pts_time': 0.04, 'pts_90khz': 3600, 'is_keyframe': False}, {'frame_idx': 2, 'pts_time': 0.08, 'pts_90khz': 7200, 'is_keyframe': False}, {'frame_idx': 3, 'pts_time': 0.12, 'pts_90khz': 10800, 'is_keyframe': False}]
+
+'''
+
+def get_frame_pts_map(video_path):
+  cmd = [ "ffprobe","-v", "error","-select_streams","v:0","-show_entries","frame=pts,pts_time,pict_type","-of","json",video_path,]
+  result = subprocess.run(cmd, capture_output=True, text=True, check=True)
+  frames = json.loads(result.stdout).get("frames", [])
+  return [
+      {
+          "frame_idx": idx,
+          "pts_time": float(f["pts_time"]),
+          "pts_90khz": round(float(f["pts_time"]) * 90000),
+          "is_keyframe": f.get("pict_type") == "I",
+      }
+      for idx, f in enumerate(frames)
+      if "pts_time" in f
+  ]
+```
+
+### 2. This function finds the silences in the video file. ffmepg will detect the silence with given noise_db level and min_silence duration.
+```python
+def find_silence_cut_boundaries(
+    video_path, pts_map, noise_db="-45dB", min_silence=0.12, min_seg_sec=2.0
+):
+  """1. Finds audio silence dips via FFmpeg.
+
+    2. Inside each silence dip, finds the EXACT frame where an instant visual
+    cut occurs.
+    3. Splits the video into exact frame-accurate segments.
+    """
+  cmd = [
+      "ffmpeg",
+      "-i",
+      video_path,
+      "-af",
+      f"silencedetect=n={noise_db}:d={min_silence}",
+      "-f",
+      "null",
+      "-",
+  ]
+  output = subprocess.run(cmd, capture_output=True, text=True).stderr
+  starts = [
+      float(m) for m in re.findall(r"silence_start:\s*([0-9.]+)", output)
+  ]
+  ends = [float(m) for m in re.findall(r"silence_end:\s*([0-9.]+)", output)]
+
+  silences = []
+  for i, s in enumerate(starts):
+    e = ends[i] if i < len(ends) else s + min_silence
+    silences.append((s, e))
+
+  cap = cv2.VideoCapture(video_path)
+  cut_frames = [0]
+
+  for s_start, s_end in silences:
+    # Search tightly around the silence window (+/- 0.2s) for the instant visual cut
+    win_start = max(0.0, s_start - 0.2)
+    win_end = min(pts_map[-1]["pts_time"], s_end + 0.2)
+    cand_frames = [f["frame_idx"] for f in pts_map if win_start <= f["pts_time"] <= win_end]
+
+    if len(cand_frames) < 2:
+      continue
+
+    best_f = None
+    best_diff = -1.0
+    prev_gray = None
+
+    for f_idx in range(max(0, cand_frames[0] - 1), min(len(pts_map), cand_frames[-1] + 2)):
+      cap.set(cv2.CAP_PROP_POS_FRAMES, f_idx)
+      ret, frame = cap.read()
+      if not ret:
+        break
+      gray = cv2.cvtColor(cv2.resize(frame, (160, 90)), cv2.COLOR_BGR2GRAY)  # imp
+      if prev_gray is not None:
+        diff = float(np.mean(cv2.absdiff(gray, prev_gray)))
+        if diff > best_diff:
+          best_diff = diff
+          best_f = f_idx  # f_idx is the FIRST frame after the cut
+      prev_gray = gray
+
+    # Only keep cuts that have a genuine visual jump and aren't too close to the last cut
+    if best_f is not None and best_diff > 5.0:
+      if (pts_map[best_f]["pts_time"] - pts_map[cut_frames[-1]]["pts_time"]>= min_seg_sec):
+        cut_frames.append(best_f)
+
+  print('silences is ', silences)  #--------print-------
+  print('cut frames are', cut_frames)
+  cap.release()
+```
+
 
