@@ -1,7 +1,7 @@
 ---
 layout: default
-title: "Extract Advert"
-description: "Extracting Advertisement Details from full episode video using Hugging face Qwen"
+title: "Extracting Advert details from episode"
+description: "Extracting Advertisement Details from full episode video using Hugging Face Qwen Model"
 ---
 
 # Project Overview
@@ -63,7 +63,7 @@ for 'start_frame': 1217, 'end_frame': 2216 below line will give you
 !pip install -U bitsandbytes>=0.46.1
 !pip install -q "scenedetect[opencv]"
 ```
-
+## 2. Data Loading & Preprocessing
 ```python
 #-------- Cell 2--------------
 import gc
@@ -302,7 +302,7 @@ def find_silence_cut_boundaries(
   cap.release()
 ```
 
-
+## 3. Core Model / Pipeline Execution
 ```python
 # ==========================================
 # 2. QWEN CLASSIFICATION WITH PYDANTIC PROMPT
