@@ -387,3 +387,192 @@ def classify_segments_with_pydantic(video_path, segments):
 
 ```
 
+
+```python
+def extract_brand_product_fallback(brand, product, summary):
+  """If brand or product is missing/Unknown, infer it from the summary text."""
+  clean_brand = (
+      brand if brand and str(brand).lower() not in ["unknown", "null", "none"] else None
+  )
+  clean_product = (
+      product
+      if product and str(product).lower() not in ["unknown", "null", "none"]
+      else None
+  )
+
+  if (not clean_brand or not clean_product) and summary:
+    # Look for "Advertisement for <Brand/Product> ..." or capitalized proper nouns
+    for_match = re.search(
+        r"(?:for|by|from|promoting|featuring)\s+([A-Z][A-Za-z0-9&'\-]+(?:\s+[A-Z][A-Za-z0-9&'\-]+){0,2})",
+        summary,
+    )
+    if for_match:
+      extracted = for_match.group(1).strip()
+      if not clean_brand:
+        clean_brand = extracted
+      if not clean_product:
+        clean_product = extracted
+    else:
+      # Fallback to first capitalized multi-word or single proper noun (excluding common sentence starters)
+      ignore_words = {
+          "Advertisement",
+          "Commercial",
+          "Promo",
+          "The",
+          "A",
+          "An",
+          "This",
+          "People",
+          "Two",
+      }
+      caps = [
+          w
+          for w in re.findall(r"\b[A-Z][a-zA-Z0-9&'\-]+\b", summary)
+          if w not in ignore_words
+      ]
+      if caps:
+        if not clean_brand:
+          clean_brand = caps[0]
+        if not clean_product:
+          clean_product = " ".join(caps[:2])
+
+  return clean_brand or "Unknown", clean_product or "Unknown"
+
+
+# ===================================================
+# newly added to merge the same brandname if it is continuous
+# =====================================================
+def normalize_brand_name(brand: str) -> str:
+  """Normalizes brand names so 'Gladstone Brookes' and 'Gladstone Brookes Ltd' match."""
+  if not brand:
+    return "unknown"
+  b = brand.lower().strip()
+  # Remove common corporate suffixes and punctuation
+  b = re.sub(
+      r"\b(ltd|limited|plc|inc|corp|co|uk|group|company)\b\.?", "", b
+  )
+  b = re.sub(r"[^a-z0-9\s]", "", b)
+  return re.sub(r"\s+", " ", b).strip()
+
+def is_standard_ad_duration(dur_sec: float, tolerance: float = 0.08) -> bool:
+  """Returns True if duration is an exact multiple of 5 seconds (5, 10, 15, 20, 25, 30, 45, 60)."""
+  if dur_sec < 4.9:
+    return False
+  remainder = dur_sec % 5.0
+  return remainder <= tolerance or abs(5.0 - remainder) <= tolerance
+```
+
+```python
+# ==========================================
+# 3. VALIDATE & EXPORT FINAL ADS
+# ==========================================
+
+def build_final_ads_pydantic(classified_segments, min_ad_duration=5.0, fps=25.0) -> list[ExtractedAdvertisement]:
+  """Merges adjacent ad segments when:
+
+    1. They share the same normalized brand (e.g. 'Gladstone Brookes' +
+    'Gladstone Brookes Ltd'), OR
+    2. Current segment has a fractional (non-5s-multiple) duration (like 5.92s,
+    3.88s, 13.68s, 6.52s)
+       and merging with subsequent adjacent segments reaches an exact multiple of
+       5 seconds (e.g., 30.0s).
+    """
+  raw_ads = [
+      s for s in classified_segments if s.get("type") == "advertisement"
+  ]
+
+  for ad in raw_ads:
+    b, p = extract_brand_product_fallback(ad.get("brand"), ad.get("product"), ad.get("summary"))
+
+    ad["brand"] = b
+    ad["product"] = p
+    ad["norm_brand"] = normalize_brand_name(b)
+    ad["exact_duration"] = round((ad["end_frame"] - ad["start_frame"] + 1) / fps, 2)
+
+
+  validated_ads: list[ExtractedAdvertisement] = []
+  i = 0
+
+  while i < len(raw_ads):
+    group = [raw_ads[i]]
+    j = i + 1
+
+    while j < len(raw_ads):
+      prev_seg = group[-1]
+      curr_seg = raw_ads[j]
+
+      # Must be immediately adjacent in the stream
+      is_adjacent = (curr_seg["start_frame"] - prev_seg["end_frame"]) <= 2
+      if not is_adjacent:
+        break
+
+      group_dur = round(
+          (prev_seg["end_frame"] - group[0]["start_frame"] + 1) / fps, 2
+      )
+      combined_dur = round(
+          (curr_seg["end_frame"] - group[0]["start_frame"] + 1) / fps, 2
+      )
+
+      # Identify known brands in the current group
+      known_brands = {
+          g["norm_brand"] for g in group if g["norm_brand"] != "unknown"
+      }
+      curr_brand = curr_seg["norm_brand"]
+
+      same_brand = (curr_brand != "unknown") and (curr_brand in known_brands)
+      unknown_fragment = (curr_brand == "unknown") or (len(known_brands) == 0)
+
+      # Condition A: Same brand (always merge, e.g., Gladstone Brookes across 4 cuts -> 30.0s)
+      if same_brand:
+        group.append(curr_seg)
+        j += 1
+        continue
+
+      # Condition B: Current group has a fractional/non-5s duration (e.g., 5.92s + 3.88s)
+      # and merging brings it to a valid 5s multiple without crossing into a different known brand's standalone ad
+      if not is_standard_ad_duration(group_dur):
+        if unknown_fragment or (
+            not is_standard_ad_duration(curr_seg["exact_duration"])
+            and is_standard_ad_duration(combined_dur)
+        ):
+          group.append(curr_seg)
+          j += 1
+          # Stop once we hit an exact 5s multiple unless the next segment is the exact same brand
+          if is_standard_ad_duration(combined_dur):
+            if j < len(raw_ads) and raw_ads[j]["norm_brand"] in known_brands:
+              continue
+            break
+          continue
+
+      break
+
+    # Pick the best metadata from the longest segment with a known brand in the group
+    valid_named = [g for g in group if g["brand"] != "Unknown"]
+    best_seg = max(
+        valid_named if valid_named else group,
+        key=lambda x: x["exact_duration"],
+    )
+
+    total_dur = round(
+        (group[-1]["end_frame"] - group[0]["start_frame"] + 1) / fps, 2
+    )
+
+    validated_ads.append(
+        ExtractedAdvertisement(
+            brand=best_seg["brand"],
+            product=best_seg["product"],
+            summary=best_seg.get("summary") or "",
+            duration_sec=total_dur,
+            start_frame=group[0]["start_frame"],
+            start_pts_90khz=group[0]["start_pts_90khz"],
+            start_pts_time=group[0]["start_pts_time"],
+            end_frame=group[-1]["end_frame"],
+            end_pts_90khz=group[-1]["end_pts_90khz"],
+            end_pts_time=group[-1]["end_pts_time"],
+        )
+    )
+    i = j
+  print('validated adverts', validated_ads)
+  return validated_ads
+
+```
